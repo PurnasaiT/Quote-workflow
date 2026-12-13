@@ -4,7 +4,7 @@ AI Automations | Assessment AUTO-010
 
 Enter a customer's order, see the price, then approve it. This is a demo: nothing is really sent.
 
-**Live demo:** 
+**Live demo:** https://purnasait.github.io/Quote-workflow/
 
 ## How to use
 1. Wait for the **Calculate price** button.
