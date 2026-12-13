@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Quotation Maker</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#f3f5fa;color:#172033;max-width:720px;margin:auto;padding:16px}
+section{background:#fff;border-radius:12px;padding:18px;margin:14px 0;box-shadow:0 1px 5px #0002}
+h1{margin-bottom:4px}h2{font-size:19px;margin-top:0}.hint{color:#5b6478;font-size:14px}
+input{padding:9px;border:1px solid #c5ccdc;border-radius:6px;font-size:15px;box-sizing:border-box;width:100%}
+label{font-size:13px;font-weight:600}
+.row{display:grid;grid-template-columns:2fr 1fr 1fr 34px;gap:8px;margin:6px 0;align-items:center}
+button{background:#1d4ed8;color:#fff;border:0;border-radius:7px;padding:10px 15px;margin:6px 6px 0 0;cursor:pointer;font-size:15px}
+button.light{background:#e7ebf5;color:#172033}button:disabled{background:#9aa6c0}
+.row button{margin:0;padding:8px}
+.msg{padding:12px;border-radius:8px;background:#eef1f8}.good{background:#e3f6e8}.bad{background:#fdeaea}.wait{background:#fff5d9}
+table{width:100%;border-collapse:collapse;margin-top:10px}td,th{border-bottom:1px solid #e3e6ee;padding:7px;text-align:left;font-size:14px}
+.total{font-size:20px;font-weight:700;text-align:right}
+</style></head><body>
+<h1>Quotation Maker</h1>
+<p>Enter what the customer wants, check the price, then approve it.<br>
+<span class="hint">This is a demo. Nothing is really sent to anyone.</span></p>
+
+<section><h2>Step 1: Enter the order</h2>
+<span class="hint">Try an example:</span>
+<button class="light" id="good">Correct order</button><button class="light" id="bad">Order with mistakes</button><button class="light" id="new">New empty order</button>
+<p><label>Order number<input id="oid"></label></p>
+<p><label>Customer name<input id="cust" placeholder="Example: Asha Traders"></label></p>
+<div class="row"><label>Item</label><label>Quantity</label><label>Price of one (₹)</label><span></span></div>
+<div id="items"></div>
+<button class="light" id="add">+ Add item</button><br>
+<button id="run" disabled>Please wait, loading...</button></section>
+
+<section><h2>Step 2: Check the quote and approve</h2>
+<div id="out" class="msg">Your quote will appear here.</div>
+<div id="actions" hidden>
+<p><label><input type="checkbox" id="fail" style="width:auto"> For testing: pretend the internet fails while sending</label></p>
+<button id="yes">Approve and send</button><button class="light" id="no">Reject</button></div></section>
+
+<section><h2>Step 3: What happened</h2><ol id="log"><li class="hint">Nothing yet.</li></ol></section>
+
+<script src="https://cdn.jsdelivr.net/pyodide/v0.27.7/full/pyodide.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const money=n=>"₹"+n.toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2});
+let py,current=null,count=1;
+const newId=()=>"ORD-"+String(count++).padStart(3,"0");
+function reset(){current=null;$("actions").hidden=true;$("out").className="msg";$("out").textContent="Your quote will appear here.";}
+function addRow(n="",q="",p=""){
+  const d=document.createElement("div");d.className="row item";
+  d.innerHTML='<input aria-label="Item"><input type="number" aria-label="Quantity"><input type="number" aria-label="Price of one"><button class="light" title="Remove">✕</button>';
+  const i=d.querySelectorAll("input");i[0].value=n;i[1].value=q;i[2].value=p;
+  d.querySelector("button").onclick=()=>{d.remove();reset();};
+  $("items").appendChild(d);
+}
+function fill(cust,rows){$("oid").value=newId();$("cust").value=cust;$("items").innerHTML="";rows.forEach(r=>addRow(...r));reset();}
+$("good").onclick=()=>fill("Asha Traders",[["Keyboard",2,750],["Mouse",3,400]]);
+$("bad").onclick=()=>fill("",[["Monitor",-1,9000]]);
+$("new").onclick=()=>fill("",[["","",""]]);
+$("add").onclick=()=>{addRow();reset();};
+document.addEventListener("input",e=>{if(e.target.id!=="fail")reset();});
+$("good").onclick();
+const friendly=e=>e.replace("event_id already used with different content","This order number was already used for a different order. Change the order number.")
+ .replace("event_id is required","Please enter an order number").replace("customer is required","Please enter the customer name")
+ .replace("items must be a non-empty list","Please add at least one item").replace("name is required","please enter the item name")
+ .replace("qty must be a positive whole number","quantity must be a whole number, 1 or more")
+ .replace("unit_price must be a number, 0 or more","price must be 0 or more");
+function show(r){
+  const q=r.quote,state=q&&q.state;
+  const m={pending_approval:["wait","Quote is ready. Please check it, then approve or reject."],
+   sent_mock:["good","Approved and sent (demo only)."],declined:["bad","You rejected this quote. It was not sent."],
+   send_failed:["bad","Sending failed 3 times. Untick the testing box and press Approve again."]};
+  let cls="bad",text="Please fix these mistakes:";
+  if(q){[cls,text]=m[state];if(r.status==="duplicate")text="You already made this quote, so no second copy was created. "+text;}
+  let h=`<b>${esc(text)}</b>`;
+  if(r.errors)h+="<ul>"+r.errors.map(e=>`<li>${esc(friendly(e))}</li>`).join("")+"</ul>";
+  if(q)h+=`<p>Customer: ${esc(q.customer)} · Order: ${esc(q.event_id)}</p><table><tr><th>Item</th><th>Qty</th><th>Price</th><th>Amount</th></tr>`+
+   q.lines.map(l=>`<tr><td>${esc(l.name)}</td><td>${l.qty}</td><td>${money(l.unit_price)}</td><td>${money(l.total)}</td></tr>`).join("")+
+   `</table><p style="text-align:right">Subtotal: ${money(q.subtotal)}<br>GST 18%: ${money(q.tax)}</p><p class="total">Total: ${money(q.total)}</p>`;
+  $("out").className="msg "+cls;$("out").innerHTML=h;
+  current=q?q.event_id:null;
+  $("actions").hidden=!(q&&["pending_approval","send_failed"].includes(state));
+}
+function logs(){
+  const words={"preview ok":"Quote created, waiting for approval","validate rejected":"Order refused because of mistakes",
+   "dedupe duplicate":"Same order again, no second quote made","dedupe rejected":"Order number already used",
+   "approval approved":"You approved the quote","approval declined":"You rejected the quote","approval blocked":"Nothing to approve",
+   "send ok":"Sent (demo)","send failed":"Sending failed","send gave_up":"Stopped after 3 tries"};
+  const rows=JSON.parse(py.runPython("json.dumps(wf.logs)"));
+  $("log").innerHTML=rows.map(r=>`<li>${esc(words[r.step+" "+r.status]||r.step)} <span class="hint">(${esc(r.event_id)})</span></li>`).join("");
+}
+(async()=>{
+  try{
+    py=await loadPyodide();
+    py.FS.writeFile("workflow.py",await (await fetch("workflow.py")).text());
+    py.runPython("import json\nfrom workflow import Workflow\nwf=Workflow()");
+    $("run").disabled=false;$("run").textContent="Calculate price";
+  }catch(e){$("run").textContent="Could not load. Please refresh the page.";}
+})();
+const num=v=>v.trim()===""?null:Number(v);
+$("run").onclick=()=>{
+  const items=[...document.querySelectorAll(".item")].map(d=>{const i=d.querySelectorAll("input");return{name:i[0].value.trim(),qty:num(i[1].value),unit_price:num(i[2].value)};});
+  py.globals.set("text",JSON.stringify({event_id:$("oid").value.trim(),customer:$("cust").value.trim(),items}));
+  show(JSON.parse(py.runPython("json.dumps(wf.submit(text))")));logs();
+};
+function decide(ok){
+  py.globals.set("eid",current);py.globals.set("ok",ok);py.globals.set("n",$("fail").checked?3:0);
+  show(JSON.parse(py.runPython("json.dumps(wf.decide(eid,ok,n))")));logs();
+}
+$("yes").onclick=()=>decide(true);$("no").onclick=()=>decide(false);
+</script></body></html>
